@@ -1,0 +1,158 @@
+<!doctype html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<title>IG Cleaner — test bench (simulated Instagram)</title>
+<style>
+  body { font: 15px system-ui, sans-serif; margin: 40px; max-width: 560px; color: #222; }
+  code { background: #eee; padding: 1px 5px; border-radius: 4px; }
+  #mocklog { font: 12px ui-monospace, monospace; background: #111; color: #9f9; padding: 10px; border-radius: 8px; max-height: 200px; overflow: auto; white-space: pre-wrap; }
+</style>
+</head>
+<body>
+<h2>IG Cleaner test bench</h2>
+<p>This page simulates Instagram with fake data (120 followed, 70 followers). <b>It never talks to Instagram.</b></p>
+<p>URL parameters: <code>?fail=429@5</code> (429 on the 5th unfollow), <code>?fail=feedback@3</code>, <code>?fail=html@2</code>, <code>?fail=item@2</code> (non-fatal error), <code>?noop=1</code> (fake success), <code>?route=gql</code>, <code>?follow=html</code>, <code>?lang=en|es</code>, <code>?scale=0.01</code> (speeds up waits), <code>?demo=&lt;scene&gt;</code> (realistic names + scripted scenes for screenshots).</p>
+<p><button id="nativeUnf" onclick="nativeUnfollow()">Simulate: I unfollow by hand on Instagram (user_6)</button></p>
+<div id="mocklog"></div>
+<script>
+  const q = new URLSearchParams(location.search);
+  window.IGC_TIME_SCALE = q.has('scale') ? parseFloat(q.get('scale')) : 0.005;
+  if (q.has('lang')) localStorage.setItem('igc:lang', q.get('lang'));
+  document.cookie = 'ds_user_id=1000; path=/';
+  document.cookie = 'csrftoken=testtoken; path=/';
+
+  // ---- datos simulados ----
+  const DEMO = q.has('demo');
+  const FIRST = ['Lucia','Marcus','Sofia','Daniel','Nina','Rafael','Camila','Ben','Ana','Pablo','Mia','Oliver','Hannah','Tomas','Elena','Jules','Carla','Noah','Valeria','Kai','Irene','Diego','Laura','Sam'];
+  const LAST = ['Ferrer','Tran','Ruiz','Hoang','Brooks','Mora','Vega','Carter','Marti','Ortega','Lind','Nguyen','Keller','Vidal','Soto','Moreau','Reyes','Fischer','Lara','Park','Duarte','Rossi','Pena','Cole'];
+  const hue = (i) => (i * 47) % 360;
+  const avatar = (name, i) => 'data:image/svg+xml,' + encodeURIComponent('<svg xmlns="http://www.w3.org/2000/svg" width="80" height="80"><defs><linearGradient id="g" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="hsl(' + hue(i) + ',70%,62%)"/><stop offset="1" stop-color="hsl(' + (hue(i) + 40) + ',70%,45%)"/></linearGradient></defs><rect width="80" height="80" fill="url(#g)"/><text x="40" y="52" font-family="Arial" font-size="32" font-weight="700" fill="#fff" text-anchor="middle">' + name.split(' ').map((w) => w[0]).join('').slice(0, 2) + '</text></svg>');
+  const used = new Set();
+  const demoUser = (i) => {
+    const f = FIRST[(i + 5 * Math.floor(i / 12)) % 24], l = LAST[(i * 5 + 7 * Math.floor(i / 24) + 2 * Math.floor(i / 12)) % 24];
+    const style = i % 4;
+    let u = style === 0 ? f.toLowerCase() + '.' + l.toLowerCase() : style === 1 ? f.toLowerCase() + '_' + l.toLowerCase() : style === 2 ? f.toLowerCase() + l.toLowerCase()[0] + '.' + ((i * 7) % 90 + 10) : l.toLowerCase() + '.' + f.toLowerCase();
+    if (used.has(u)) u += i;
+    used.add(u);
+    return { username: u, full_name: f + ' ' + l, profile_pic_url: i % 5 === 0 ? '' : avatar(f + ' ' + l, i) };
+  };
+  const mk = (i, o) => Object.assign({
+    pk: String(50000000 + i), pk_id: String(50000000 + i), username: 'user_' + i, full_name: 'Persona ' + i,
+    is_verified: false, is_private: i % 3 === 0, profile_pic_url: '', }, DEMO ? demoUser(i) : {}, o || {});
+  const famous = DEMO ? ['nasa','natgeo','nba','nike','spotify'] : ['cristiano','leomessi','natgeo','nasa','shakira'];
+  const following = [];
+  for (let i = 0; i < 120; i++) following.push(mk(i));
+  famous.forEach((n, k) => { following[k * 7] = mk(900 + k, { username: n, full_name: n.toUpperCase(), is_verified: true }); });
+  const followers = following.filter((u, i) => i % 3 !== 0 && !u.is_verified).slice(0, 70);
+  window.__mock = { following, followers, unfollowed: [], calls: 0 };
+
+  const [failKind, failAt] = (q.get('fail') || '').split('@');
+  let unfollowCount = 0;
+  const log = (m) => { const el = document.getElementById('mocklog'); el.textContent += m + '\n'; el.scrollTop = el.scrollHeight; };
+  const json = (o, status = 200) => new Response(JSON.stringify(o), { status, headers: { 'Content-Type': 'application/json' } });
+
+  window.fetch = async (url, opts = {}) => {
+    window.__mock.calls++;
+    await new Promise((r) => setTimeout(r, 15));
+    const u = new URL(url, location.href);
+    const p = u.pathname;
+    const method = (opts.method || 'GET').toUpperCase();
+    const h = opts.headers || {};
+    if (p === '/' && method === 'GET') return new Response('<html><body>["DTSGInitialData",[],{"token":"TOK1"},"LSD",[],{"token":"L1"}]<' + '/body></html>', { status: 200, headers: { 'Content-Type': 'text/html' } });
+    if (!h['X-IG-App-ID'] || !h['X-CSRFToken']) { log('!! faltan cabeceras'); return json({ message: 'bad headers', status: 'fail' }, 400); }
+
+    if (p === '/api/graphql' && method === 'POST') {
+      const bp = new URLSearchParams(String(opts.body));
+      const name = bp.get('fb_api_req_friendly_name');
+      if (!bp.get('fb_dtsg') || bp.get('fb_dtsg') !== 'TOK1') { log('!! graphql sin credenciales frescas'); return json({ errors: [{ message: 'bad token' }] }); }
+      if (bp.get('av') !== '1000') { log('!! av incorrecto: ' + bp.get('av')); }
+      if (name === 'usePolarisUnfollowMutation') {
+        const vars = JSON.parse(bp.get('variables'));
+        if (bp.get('doc_id') !== '777') return json({ errors: [{ message: 'bad doc' }] });
+        unfollowCount++;
+        log('GQL unfollow target=' + vars.target_user_id + ' (#' + unfollowCount + ')');
+        if (!window.__mock.unfollowed.includes(vars.target_user_id)) window.__mock.unfollowed.push(vars.target_user_id);
+        return json({ data: { xdt_destroy_friendship: { id: vars.target_user_id, friendship_status: { following: false } } } });
+      }
+      if (name === 'usePolarisFollowMutation') {
+        const vars = JSON.parse(bp.get('variables'));
+        if (bp.get('doc_id') !== '888') return json({ errors: [{ message: 'bad doc' }] });
+        log('GQL follow target=' + vars.target_user_id);
+        window.__mock.unfollowed = window.__mock.unfollowed.filter((x) => x !== vars.target_user_id);
+        window.__mock.followed = (window.__mock.followed || []).concat(vars.target_user_id);
+        return json({ data: { xdt_create_friendship: { id: vars.target_user_id, friendship_status: { following: true } } } });
+      }
+      return json({ data: {} });
+    }
+    // REST "seguir": con ?follow=html la ruta no existe (devuelve HTML 200) y solo funciona aprendiendo.
+    let fm = p.match(/^\/api\/v1\/friendships\/create\/(\d+)\/$/);
+    if (fm && method === 'POST') {
+      if (q.get('follow') === 'html') { log('POST ' + p + ' → HTML 200 (ruta inexistente)'); return new Response('<!DOCTYPE html><html><body>app shell</body></html>', { status: 200, headers: { 'Content-Type': 'text/html' } }); }
+      log('POST follow ' + fm[1]);
+      window.__mock.unfollowed = window.__mock.unfollowed.filter((x) => x !== fm[1]);
+      window.__mock.followed = (window.__mock.followed || []).concat(fm[1]);
+      return json({ friendship_status: { following: true, outgoing_request: false }, status: 'ok' });
+    }
+    let m = p.match(/^\/api\/v1\/friendships\/(\d+)\/(following|followers)\/$/);
+    if (m && method === 'GET') {
+      const list = m[2] === 'following' ? window.__mock.following.filter(x => !window.__mock.unfollowed.includes(x.pk)) : window.__mock.followers;
+      const count = parseInt(u.searchParams.get('count') || '50', 10);
+      const start = parseInt(u.searchParams.get('max_id') || '0', 10);
+      const slice = list.slice(start, start + count);
+      const next = start + count < list.length ? String(start + count) : undefined;
+      log(`GET ${m[2]} max_id=${start} → ${slice.length}`);
+      return json({ users: slice, next_max_id: next, status: 'ok' });
+    }
+    // ?route=2 simula lo que pasó en real: la ruta nueva no existe y devuelve HTML 200.
+    const route = parseInt(q.get('route') || '1', 10);
+    const weird = q.get('route') === 'weird'; // ruta que NINGUNA conocida cubre: solo funciona aprendiendo
+    m = p.match(q.get('route') === 'gql' ? /^$/ : weird ? /^\/api\/v2\/friendships\/destroy_v2\/(\d+)\/$/ : route === 2 ? /^\/web\/friendships\/(\d+)\/unfollow\/$/ : /^\/api\/v1\/friendships\/destroy\/(\d+)\/$/);
+    if (weird && m && !/jazoest=22222/.test(String(opts.body))) { log('!! falta jazoest'); return json({ message: 'bad', status: 'fail' }, 400); }
+    if (!m && method === 'POST' && /friendships/.test(p)) { log('POST ' + p + ' → HTML 200 (ruta inexistente)'); return new Response('<!DOCTYPE html><html><body>app shell</body></html>', { status: 200, headers: { 'Content-Type': 'text/html' } }); }
+    if (m && method === 'POST') {
+      unfollowCount++;
+      log(`POST unfollow ${m[1]} (#${unfollowCount})`);
+      if (failAt && unfollowCount === parseInt(failAt, 10)) {
+        if (failKind === '429') return json({ message: 'Please wait a few minutes', status: 'fail' }, 429);
+        if (failKind === 'feedback') return json({ message: 'feedback_required', spam: true, feedback_message: 'Esta acción se bloqueó', status: 'fail' }, 400);
+        if (failKind === 'html') return new Response('<html>Login</html>', { status: 200 });
+        if (failKind === 'item') return json({ message: 'user not found', status: 'fail' }, 404);
+      }
+      if (q.get('noop') === '1') { return json({ status: 'ok' }); } // finge exito, no hace nada
+      window.__mock.unfollowed.push(m[1]);
+      return json({ friendship_status: { following: false }, status: 'ok' });
+    }
+    m = p.match(/^\/api\/v1\/friendships\/show\/(\d+)\/$/);
+    if (m) return json({ following: !window.__mock.unfollowed.includes(m[1]), status: 'ok' });
+    m = p.match(/^\/api\/v1\/users\/web_profile_info\/$/);
+    if (m) {
+      const name = u.searchParams.get('username');
+      const big = famous.includes(name);
+      const found = following.find((x) => x.username === name);
+      const idx = found ? parseInt(found.pk, 10) - 50000000 : 0;
+      const ghost = !big && idx % 4 === 0; const mid = !big && idx % 9 === 5;
+      const vary = DEMO ? (idx * 37) % 190 : 0, varyFollowing = DEMO ? (idx * 53) % 640 : 0;
+      return json({ data: { user: { edge_followed_by: { count: big ? 5000000 : ghost ? 12 + (DEMO ? idx % 30 : 0) : mid ? 60000 : 100 + vary + (DEMO ? 0 : 130) }, edge_follow: { count: 310 + varyFollowing }, edge_owner_to_timeline_media: { count: ghost ? 0 : 40 }, category_name: big ? 'Figura pública' : '', follows_viewer: false } }, status: 'ok' });
+    }
+    log('?? ruta no simulada: ' + method + ' ' + p);
+    return json({ message: 'not found', status: 'fail' }, 404);
+  };
+  // Simula el clic nativo de Instagram: usa window.fetch de la página (la que observa el sniffer).
+
+  // Simula lo que hace la pagina real: consultas GraphQL de fondo y el clic nativo de "dejar de seguir".
+  const GQ_HEAD = { 'X-IG-App-ID': '936619743392459', 'X-CSRFToken': 'testtoken', 'Content-Type': 'application/x-www-form-urlencoded', 'X-FB-LSD': 'L1' };
+  const gqBody = (name, vars, doc) => 'av=1000&__d=www&__user=0&__a=1&__req=1v&fb_dtsg=TOK1&jazoest=22222&lsd=L1&fb_api_req_friendly_name=' + name + '&variables=' + encodeURIComponent(JSON.stringify(vars)) + '&doc_id=' + doc;
+  window.pageBackgroundQuery = () => window.fetch('/api/graphql', { method: 'POST', headers: GQ_HEAD, body: gqBody('QuickPromotionQuery', { scale: 1 }, '111') });
+  window.nativeUnfollowGql = (target) => window.fetch('/api/graphql', { method: 'POST', headers: GQ_HEAD, body: gqBody('usePolarisUnfollowMutation', { target_user_id: target, container_module: 'profile' }, '777') });
+  window.nativeFollowGql = (target) => window.fetch('/api/graphql', { method: 'POST', headers: GQ_HEAD, body: gqBody('usePolarisFollowMutation', { target_user_id: target, container_module: 'profile' }, '888') });
+  window.nativeUnfollow = () => window.fetch('/api/v2/friendships/destroy_v2/50000006/', { method: 'POST', headers: { 'X-IG-App-ID': '936619743392459', 'X-CSRFToken': 'testtoken', 'Content-Type': 'application/x-www-form-urlencoded' }, body: 'user_id=50000006&jazoest=22222' });
+</script>
+<script>
+  // Cache-buster: always loads the latest code from src/ (test bench only).
+  ['sniffer', 'config', 'i18n', 'assets', 'store', 'guard', 'api', 'runner', 'ui', 'main'].concat(q.has('demo') ? ['../test/demo'] : []).forEach(function (n) {
+    document.write('<script src="' + (n.indexOf('/') > 0 ? '../' + n.slice(3) : '../src/' + n) + '.js?t=' + Date.now() + '"><' + '/script>');
+  });
+</script>
+</body>
+</html>

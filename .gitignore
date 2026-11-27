@@ -1,0 +1,13 @@
+# build output and local tooling
+dist/
+.claude/
+
+# python
+__pycache__/
+*.pyc
+
+# OS / editor
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/

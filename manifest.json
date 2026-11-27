@@ -1,0 +1,38 @@
+{
+  "manifest_version": 3,
+  "name": "IG Cleaner",
+  "short_name": "IG Cleaner",
+  "version": "1.3.0",
+  "description": "Find the Instagram accounts that don't follow you back, choose which ones to unfollow, and do it slowly and safely. By Devleck.",
+  "homepage_url": "https://www.devleck.com",
+  "icons": {
+    "16": "icons/icon16.png",
+    "32": "icons/icon32.png",
+    "48": "icons/icon48.png",
+    "128": "icons/icon128.png"
+  },
+  "content_scripts": [
+    {
+      "matches": ["https://www.instagram.com/*"],
+      "js": ["src/sniffer.js"],
+      "run_at": "document_start",
+      "world": "MAIN"
+    },
+    {
+      "matches": ["https://www.instagram.com/*"],
+      "js": [
+        "src/config.js",
+        "src/i18n.js",
+        "src/assets.js",
+        "src/store.js",
+        "src/guard.js",
+        "src/api.js",
+        "src/runner.js",
+        "src/ui.js",
+        "src/main.js"
+      ],
+      "run_at": "document_idle",
+      "world": "MAIN"
+    }
+  ]
+}
